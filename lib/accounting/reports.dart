@@ -261,6 +261,54 @@ class Reports {
     );
   }
 
+  /// ग्राहक / पुरवठादार list in khata page order (1, 2, 3 … 10, 11; no page
+  /// number last), only those with something to take or give – a nil
+  /// balance is left out. Customers: + = येणे (to take), − = आगाऊ (advance).
+  Future<ReportTable> partyList(LedgerGroup group) async {
+    final isCust = group == LedgerGroup.customer;
+    final list = (await ledgers.parties(group)).where((l) => l.balance != 0).toList()
+      ..sort((a, b) {
+        final pa = (a.pageNo ?? '').trim(), pb = (b.pageNo ?? '').trim();
+        if (pa.isEmpty || pb.isEmpty) {
+          if (pa.isEmpty != pb.isEmpty) return pa.isEmpty ? 1 : -1;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        }
+        final c = NaturalKey(pa).compareTo(NaturalKey(pb));
+        return c != 0 ? c : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    var due = 0, adv = 0;
+    final rows = <List<String>>[];
+    for (final l in list) {
+      final b = isCust ? l.balance : -l.balance; // + = what the shop takes / gives
+      if (b > 0) {
+        due += b;
+      } else {
+        adv += -b;
+      }
+      rows.add([
+        l.pageNo ?? '',
+        l.name,
+        b > 0 ? Money.fmt(b) : '',
+        b < 0 ? Money.fmt(-b) : '',
+        l.phone ?? '',
+      ]);
+    }
+    return ReportTable(
+      title: isCust ? tr('r_party_list_c') : tr('r_party_list_s'),
+      subtitle: '${tr('r_party_list_sub')} · ${list.length}',
+      columns: [
+        ReportColumn(tr('page_no'), flex: 1),
+        ReportColumn(tr('name'), flex: 4),
+        ReportColumn.num(isCust ? tr('receivable') : tr('payable'), flex: 3),
+        ReportColumn.num(tr('advance_short'), flex: 2),
+        ReportColumn(tr('phone'), flex: 3),
+      ],
+      rows: rows,
+      rowRefs: [for (final l in list) l.id],
+      totals: ['', tr('total'), Money.fmt(due), adv == 0 ? '' : Money.fmt(adv), ''],
+    );
+  }
+
   /// उधारी: what went on credit on [date] – bills not paid in full (given to
   /// customers / taken from suppliers) and goods lent or brought back.
   Future<UdhariDay> udhariDay(String date) async {

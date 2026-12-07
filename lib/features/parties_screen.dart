@@ -9,7 +9,7 @@ import '../accounting/interest.dart';
 import '../accounting/ledger_repo.dart';
 import '../accounting/models.dart';
 import '../accounting/voucher_service.dart';
-import '../accounting/reports.dart' show NaturalKey;
+import '../accounting/reports.dart' show NaturalKey, ReportTable;
 import '../core/money.dart';
 import '../core/theme.dart';
 import '../inventory/stock_repo.dart';
@@ -49,6 +49,38 @@ class _PartiesScreenState extends State<PartiesScreen> {
       appBar: AppBar(
         title: Text(isCust ? t('customers') : t('suppliers')),
         actions: [
+          // यादी: page-number order, nil balances left out
+          PopupMenuButton<String>(
+            key: const Key('party_list_export'),
+            icon: const Icon(Icons.ios_share),
+            tooltip: t('export_list'),
+            onSelected: (v) async {
+              try {
+                Future<ReportTable> load() => app.reports.partyList(widget.group);
+                switch (v) {
+                  case 'pdf':
+                    await Exporter.sharePdf(await app.pdfTable(load), shop: app.pdfShopName);
+                  case 'xls':
+                    final tb = await load();
+                    await Exporter.shareExcel([tb], tb.title);
+                  case 'print':
+                    await Exporter.printPdf(await app.pdfTable(load), shop: app.pdfShopName);
+                  case 'view':
+                    if (context.mounted) {
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) => ReportView(load: load, rowsAreLedgers: true)));
+                    }
+                }
+              } catch (e) {
+                if (context.mounted) toast(context, errText(context, e), error: true);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'view', child: Text(t(isCust ? 'r_party_list_c' : 'r_party_list_s'))),
+              const PopupMenuItem(value: 'pdf', child: Text('PDF')),
+              const PopupMenuItem(value: 'xls', child: Text('Excel')),
+              PopupMenuItem(value: 'print', child: Text(t('print'))),
+            ],
+          ),
           PopupMenuButton<_Sort>(
             icon: const Icon(Icons.sort),
             onSelected: (s) => setState(() => sort = s),
