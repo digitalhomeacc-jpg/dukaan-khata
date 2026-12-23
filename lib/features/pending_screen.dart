@@ -27,7 +27,8 @@ class PendingScreen extends StatelessWidget {
         reloadKey: ledgerId,
         load: () async {
           final st = await app.ledgers.statement(ledgerId);
-          return (st, pendingBills(st, Books.start));
+          // the opening balance is dated by its बाकी कधीपासून date when typed
+          return (st, pendingBills(st, await app.ledgers.openingSince(ledgerId) ?? Books.start));
         },
         builder: (context, data) {
           final (st, bills) = data;

@@ -213,6 +213,7 @@ class Reports {
     final hl = <int>{};
     var total = 0;
     final buckets = [0, 0, 0, 0];
+    final typed = await ledgers.openingSinceAll(); // बाकी कधीपासून
     for (final l in list) {
       final b = group == LedgerGroup.customer ? l.balance : -l.balance;
       if (b <= 0) continue;
@@ -223,7 +224,10 @@ class Reports {
         [l.id],
       );
       final lastDate = last?['d'] as String?;
-      final days = lastDate == null ? 999 : today.difference(parseIso(lastDate)).inDays;
+      // never paid since the books start: date the opening balance by its
+      // बाकी कधीपासून date when one was typed
+      final from = lastDate ?? (l.openingBalance != 0 ? typed[l.id] : null);
+      final days = from == null ? 999 : today.difference(parseIso(from)).inDays;
       final bucket = days <= 30 ? 0 : days <= 60 ? 1 : days <= 90 ? 2 : 3;
       buckets[bucket] += b;
       total += b;

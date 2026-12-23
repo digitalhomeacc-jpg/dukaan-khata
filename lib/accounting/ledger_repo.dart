@@ -179,6 +179,38 @@ class LedgerRepo {
       title: name,
       after: {'recheck': on ? '✓' : '', 'note': on ? note.trim() : ''});
 
+  /// बाकी कधीपासून: since when each account's opening balance has been
+  /// pending (YYYY-MM-DD), by account id. Information only – it moves no
+  /// amount and no total; it dates the opening balance for the days count and
+  /// the oldest-dues lists. Shared by every phone through the change history
+  /// (the latest wins; an empty date clears it).
+  Future<Map<String, String>> openingSinceAll() async {
+    final out = <String, String>{};
+    for (final r in await db.getAll(
+        "SELECT voucher_id, snapshot FROM audit_log WHERE business_id = ? AND voucher_id LIKE 'since:%' ORDER BY at", [businessId])) {
+      final id = (r['voucher_id'] as String).substring(6);
+      try {
+        final d = '${((jsonDecode(r['snapshot'] as String) as Map)['after'] as Map?)?['since'] ?? ''}';
+        if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(d)) {
+          out[id] = d;
+        } else {
+          out.remove(id);
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  Future<String?> openingSince(String ledgerId) async => (await openingSinceAll())[ledgerId];
+
+  Future<void> setOpeningSince(String ledgerId, String name, String? date) => AuditLog.write(db,
+      businessId: businessId,
+      recordId: 'since:$ledgerId',
+      action: 'edit',
+      kind: 'opening_since',
+      title: name,
+      after: {'since': date ?? ''});
+
   /// रोख मोजणी done for [date]: who counted and when (shared by every phone
   /// through the change history), or null.
   Future<(String, String)?> countedOn(String date) async {
@@ -213,6 +245,7 @@ class LedgerRepo {
     );
     final today = parseIso(todayIso());
     final olds = await oldSummaries();
+    final typed = await openingSinceAll();
     final out = <String, int>{};
     for (final r in rows) {
       final bal = (r['balance'] as num).toInt();
@@ -223,9 +256,10 @@ class LedgerRepo {
       final old = olds[r['id']];
       // never paid: once the old entries are complete (they add up to the
       // opening balance) count from the last of them; otherwise from the first
+      // a typed बाकी कधीपासून date wins over the old entries' guess
       final since = last ??
           (opening != 0
-              ? (old == null ? Books.start : (old.total == opening ? old.last : old.first))
+              ? typed[r['id']] ?? (old == null ? Books.start : (old.total == opening ? old.last : old.first))
               : r['first'] as String?);
       if (since == null) continue;
       final d = today.difference(parseIso(since)).inDays;

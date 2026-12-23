@@ -231,6 +231,12 @@ class _PartyFormState extends State<PartyForm> {
   @override
   void initState() {
     super.initState();
+    final e = widget.existing;
+    if (e != null && e.group.isParty) {
+      App.read(context).ledgers.openingSince(e.id).then((d) {
+        if (mounted) setState(() => since = _sinceWas = d);
+      });
+    }
     if (widget.autoSave) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         final route = ModalRoute.of(context);
@@ -259,6 +265,8 @@ class _PartyFormState extends State<PartyForm> {
       ? widget.group != LedgerGroup.supplier
       : widget.existing!.openingBalance >= 0 && !(widget.existing!.openingBalance == 0 && widget.group == LedgerGroup.supplier);
   late LedgerGroup group = widget.existing?.group ?? widget.group;
+  String? since; // बाकी कधीपासून (info only)
+  String? _sinceWas;
 
   bool get isParty => group.isParty;
 
@@ -325,6 +333,11 @@ class _PartyFormState extends State<PartyForm> {
           openingBalance: ob,
           creditLimit: Money.parse(limit.text) ?? 0,
           group: group == widget.existing!.group ? null : group);
+    }
+    // बाकी कधीपासून – only with an opening balance; cleared when it is 0
+    if (group.isParty) {
+      final d = ob == 0 ? null : since;
+      if (d != _sinceWas) await app.ledgers.setOpeningSince(id, name.text.trim(), d);
     }
     // व्याज दर – owner only
     if (app.actor.isOwner && group.isParty) {
@@ -421,8 +434,52 @@ class _PartyFormState extends State<PartyForm> {
           controller: opening,
           enabled: canEditOpening,
           keyboardType: TextInputType.number,
-          decoration: InputDecoration(labelText: t('amount'), prefixText: '₹ ', border: const OutlineInputBorder()),
+          decoration: InputDecoration(
+              labelText: '${t('amount')} (${t('opening_as_on').replaceAll('{d}', shortDate(Books.start))})',
+              prefixText: '₹ ',
+              border: const OutlineInputBorder()),
+          onChanged: (_) => setState(() {}),
         ),
+        // बाकी कधीपासून: since when this balance is pending – dates the
+        // opening for the days count; it moves no amount
+        if (isParty && (Money.parse(opening.text) ?? 0) != 0) ...[
+          const SizedBox(height: 8),
+          InputDecorator(
+            decoration: InputDecoration(
+              labelText: t('opening_since'),
+              helperText: t('opening_since_help'),
+              helperMaxLines: 3,
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+            child: Row(children: [
+              Expanded(
+                child: TextButton.icon(
+                  key: const Key('opening_since'),
+                  style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: EdgeInsets.zero),
+                  icon: const Icon(Icons.event, size: 20),
+                  label: Text(since == null ? t('opening_since_pick') : shortDate(since!),
+                      style: TextStyle(fontSize: 16, fontWeight: since == null ? FontWeight.normal : FontWeight.w700)),
+                  onPressed: canEditOpening
+                      ? () async {
+                          final last = parseIso(Books.start);
+                          final init = since == null ? last : parseIso(since!);
+                          final p = await showDatePicker(
+                              context: context,
+                              initialDate: init.isAfter(last) ? last : init,
+                              firstDate: DateTime(1990),
+                              lastDate: last,
+                              initialEntryMode: DatePickerEntryMode.calendar);
+                          if (p != null) setState(() => since = isoDate(p));
+                        }
+                      : null,
+                ),
+              ),
+              if (since != null && canEditOpening)
+                IconButton(tooltip: t('clear'), icon: const Icon(Icons.close, size: 20), onPressed: () => setState(() => since = null)),
+            ]),
+          ),
+        ],
         if (group.isParty && app.actor.isOwner) ...[
           const SizedBox(height: 12),
           TextField(
@@ -470,6 +527,7 @@ class KhataScreen extends StatefulWidget {
 
 class _KhataScreenState extends State<KhataScreen> {
   final _shotKey = GlobalKey();
+  String? openingSince; // बाकी कधीपासून
   int? unpaidDays; // days since this balance was last paid towards
   String? from;
   String? to;
@@ -642,6 +700,7 @@ class _KhataScreenState extends State<KhataScreen> {
       reloadKey: '$from|$to',
       load: () async {
         unpaidDays = (await app.ledgers.daysUnpaid())[widget.ledgerId];
+        openingSince = await app.ledgers.openingSince(widget.ledgerId);
         return app.ledgers.statement(widget.ledgerId, from: from, to: to);
       },
       builder: (context, st) {
@@ -874,7 +933,7 @@ class _KhataScreenState extends State<KhataScreen> {
                   key: _shotKey,
                   child: Container(
                     color: Theme.of(context).colorScheme.surface,
-                    child: _KhataTable(st: st, shop: app.pdfShopName, forCustomer: _sharing),
+                    child: _KhataTable(st: st, shop: app.pdfShopName, forCustomer: _sharing, openingSince: openingSince),
                   ),
                 ),
               ),
@@ -912,7 +971,8 @@ class _KhataTable extends StatefulWidget {
   final Statement st;
   final String shop;
   final bool forCustomer; // the shared copy: no vehicle names
-  const _KhataTable({required this.st, required this.shop, this.forCustomer = false});
+  final String? openingSince; // बाकी कधीपासून (info only)
+  const _KhataTable({required this.st, required this.shop, this.forCustomer = false, this.openingSince});
   @override
   State<_KhataTable> createState() => _KhataTableState();
 }
@@ -1046,10 +1106,15 @@ class _KhataTableState extends State<_KhataTable> {
       ],
       Row(children: [
         dateCell(st.from == null ? shortDate(Books.start) : shortDate(st.from!)),
-        cell(t('opening_balance'), flex: 4, style: small),
+        cell(
+            st.from == null && st.opening != 0 && widget.openingSince != null
+                ? '${t('opening_balance')}\n${t('opening_since_short').replaceAll('{d}', shortDate(widget.openingSince!))}'
+                : t('opening_balance'),
+            flex: 4,
+            style: small),
         cell(''),
         cell(''),
-        balCell(st.opening, st.from ?? Books.start, style: const TextStyle(fontWeight: FontWeight.bold)),
+        balCell(st.opening, st.from ?? widget.openingSince ?? Books.start, style: const TextStyle(fontWeight: FontWeight.bold)),
       ]),
       const Divider(height: 1),
       for (final r in st.rows)
